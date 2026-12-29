@@ -227,7 +227,7 @@ pub async fn prepare_register_project(
     let mut tx = Transaction::new_with_payer(&[ix], Some(&owner));
     tx.message.recent_blockhash = recent_blockhash;
 
-    let tx_bytes = bincode::serialize(&tx)?;
+    let tx_bytes = tx.serialize();
     let tx_base64 = general_purpose::STANDARD.encode(tx_bytes);
 
     let (pda, _) = Pubkey::find_program_address(&[b"project", owner.as_ref()], &program_id);
@@ -319,7 +319,7 @@ pub async fn prepare_log_paid_rp(
     let mut tx = Transaction::new_with_payer(&[ix], Some(&owner));
     tx.message.recent_blockhash = recent_blockhash;
 
-    let tx_bytes = bincode::serialize(&tx)?;
+    let tx_bytes = tx.serialize();
     let tx_base64 = general_purpose::STANDARD.encode(tx_bytes);
 
     let program_id = Pubkey::from_str(&cfg.program_id)?;
@@ -354,7 +354,7 @@ pub async fn prepare_open_race(
     let mut tx = Transaction::new_with_payer(&[ix], Some(&payer));
     tx.message.recent_blockhash = recent_blockhash;
 
-    let tx_bytes = bincode::serialize(&tx)?;
+    let tx_bytes = tx.serialize();
     let tx_base64 = general_purpose::STANDARD.encode(tx_bytes);
 
     let program_id = Pubkey::from_str(&cfg.program_id)?;
@@ -386,7 +386,7 @@ pub async fn prepare_settle_race(
     let mut tx = Transaction::new_with_payer(&[ix], Some(&settler));
     tx.message.recent_blockhash = recent_blockhash;
 
-    let tx_bytes = bincode::serialize(&tx)?;
+    let tx_bytes = tx.serialize();
     let tx_base64 = general_purpose::STANDARD.encode(tx_bytes);
 
     let program_id = Pubkey::from_str(&cfg.program_id)?;
