@@ -408,32 +408,151 @@ pub async fn prepare_settle_race(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::str::FromStr;
+    use std::time::Duration;
 
-    /// `Transaction::serialize()` output is sent to clients for signing, so
-    /// it must stay parseable by Solana's own legacy transaction
-    /// deserializer (the wire format wallets expect): serializing and
-    /// deserializing must round-trip to the same message.
-    ///
-    /// This deliberately does not claim byte-equivalence with the former
-    /// direct `bincode::serialize(&tx)` production output: that used the
-    /// removed bincode 3 crate, whose encoding differs from the bincode 1
-    /// format solana-sdk's `Transaction::serialize`/`deserialize` use, so
-    /// a bincode 1 dev-dependency oracle could not prove it either.
-    #[test]
-    fn serialize_round_trips_through_solana_deserialize() {
-        let owner = Pubkey::new_from_array([7u8; 32]);
-        let ix = build_register_project_ix(owner, "demo", Pubkey::default()).unwrap();
-        let tx = Transaction::new_with_payer(&[ix], Some(&owner));
+    /// Fixed blockhash served by the mock RPC below (32 zero bytes).
+    const BLOCKHASH: &str = "11111111111111111111111111111111";
 
-        let bytes = tx.serialize();
-        let deserialized = Transaction::deserialize(&bytes).unwrap();
-        assert_eq!(deserialized.signatures, tx.signatures);
-        assert_eq!(deserialized.message, tx.message);
-        assert_eq!(deserialized.message.instructions.len(), 1);
-        assert!(deserialized
-            .message
-            .instructions[0]
+    /// Serve `connections` single `getLatestBlockhash` JSON-RPC replies on a
+    /// loopback port, so the async `prepare_*` production paths (blockhash
+    /// fetch/parse, tx build, `serialize()`, base64 encode) can run
+    /// end-to-end in tests with no network. Returns the RPC URL.
+    fn mock_blockhash_rpc(connections: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..connections {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                // Read headers + body before replying.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            let text = String::from_utf8_lossy(&buf).to_lowercase();
+                            if let Some(pos) = text.find("\r\n\r\n") {
+                                let want: usize = text
+                                    .lines()
+                                    .find_map(|l| {
+                                        l.strip_prefix("content-length:")
+                                            .and_then(|v| v.trim().parse().ok())
+                                    })
+                                    .unwrap_or(0);
+                                if buf.len() >= pos + 4 + want {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                let body = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"context\":{{\"slot\":1}},\"value\":{{\"blockhash\":\"{BLOCKHASH}\",\"lastValidBlockHeight\":1}}}}}}"
+                );
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.flush();
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    /// Decode a `prepare_*` response exactly as a wallet would and pin the
+    /// parts the production serialization change must preserve: base64
+    /// decodability, legacy wire format, RPC blockhash, payer, discriminator.
+    fn decode_prepared(tx_base64: &str, payer: Pubkey, discriminator: &[u8; 8]) -> Transaction {
+        let bytes = general_purpose::STANDARD.decode(tx_base64).unwrap();
+        let tx = Transaction::deserialize(&bytes).unwrap();
+        assert_eq!(
+            tx.message.recent_blockhash,
+            Hash::from_str(BLOCKHASH).unwrap()
+        );
+        assert_eq!(tx.message.account_keys[0], payer);
+        assert_eq!(tx.message.instructions.len(), 1);
+        assert!(tx.message.instructions[0]
             .data
-            .starts_with(&REGISTER_DISCRIMINATOR));
+            .starts_with(discriminator));
+        tx
+    }
+
+    /// Exercise all four changed `prepare_*` call sites (not a hand-built
+    /// `Transaction`): reverting any of them to the old `bincode::serialize`
+    /// output, or breaking blockhash/base64 handling, fails here because
+    /// the base64 payload must deserialize with the mock RPC's blockhash.
+    #[tokio::test]
+    async fn prepare_endpoints_serialize_deserializable_txs() {
+        let mut cfg = AppConfig::from_env();
+        cfg.mainnet_rpc = mock_blockhash_rpc(4);
+        cfg.program_id = Pubkey::default().to_string();
+
+        let owner = Pubkey::new_from_array([7u8; 32]);
+        let wallet = owner.to_string();
+        let project_pda = Pubkey::new_from_array([8u8; 32]).to_string();
+        let entrant = Pubkey::new_from_array([9u8; 32]).to_string();
+
+        let resp = prepare_register_project(
+            &cfg,
+            PrepareRegisterRequest {
+                wallet: wallet.clone(),
+                handle: "demo".into(),
+            },
+        )
+        .await
+        .unwrap();
+        decode_prepared(&resp.tx_base64, owner, &REGISTER_DISCRIMINATOR);
+
+        let resp = prepare_log_paid_rp(
+            &cfg,
+            PrepareLogPaidRequest {
+                wallet: wallet.clone(),
+                rp_amount: 10,
+                lamports_paid: 1,
+                memo: "hi".into(),
+                current_receipt_count: 0,
+            },
+        )
+        .await
+        .unwrap();
+        decode_prepared(&resp.tx_base64, owner, &LOG_PAID_DISCRIMINATOR);
+
+        let resp = prepare_open_race(
+            &cfg,
+            PrepareOpenRaceRequest {
+                wallet: wallet.clone(),
+                project_pda: project_pda.clone(),
+                current_race_nonce: 3,
+            },
+        )
+        .await
+        .unwrap();
+        decode_prepared(&resp.tx_base64, owner, &OPEN_RACE_DISCRIMINATOR);
+
+        let resp = prepare_settle_race(
+            &cfg,
+            PrepareSettleRaceRequest {
+                wallet: wallet.clone(),
+                project_pda,
+                race_id: 3,
+                results: vec![RaceResultInput {
+                    entrant,
+                    score: 1,
+                    rank: 1,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+        decode_prepared(&resp.tx_base64, owner, &SETTLE_RACE_DISCRIMINATOR);
     }
 }
