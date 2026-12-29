@@ -176,7 +176,10 @@ pub fn router(state: AppState) -> Router {
         // --- rp ------------------------------------------------------------
         .route("/v1/rp/{wallet}", get(handlers::get_rp))
         .route("/v1/rp/earn", post(handlers::earn_rp))
-        .route("/v1/rp/spend", post(handlers::spend_rp).layer(normal("spend")))
+        .route(
+            "/v1/rp/spend",
+            post(handlers::spend_rp).layer(normal("spend")),
+        )
         .route(
             "/v1/rp/claim-weekly",
             post(handlers::claim_weekly).layer(normal("claim")),

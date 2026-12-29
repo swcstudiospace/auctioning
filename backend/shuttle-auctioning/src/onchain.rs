@@ -404,3 +404,27 @@ pub async fn prepare_settle_race(
         note: "Sign this transaction with Phantom to settle the race on-chain (L2 results committed). Only race authority or protocol can settle.".into(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wallets read `tx_base64` as Solana's wire format: the signature count,
+    /// each 64-byte signature, then the message. This pins the serializer to it.
+    #[test]
+    fn prepared_transactions_serialize_in_solana_wire_format() {
+        let payer = Pubkey::new_from_array([7; 32]);
+        let ix = Instruction::new_with_bytes(
+            Pubkey::new_from_array([8; 32]),
+            &[1, 2, 3],
+            vec![AccountMeta::new(payer, true)],
+        );
+        let tx = Transaction::new_with_payer(&[ix], Some(&payer));
+
+        let mut expected = vec![1u8]; // one signature, still unsigned
+        expected.extend_from_slice(&[0u8; 64]);
+        expected.extend_from_slice(&tx.message_data());
+
+        assert_eq!(bincode::serialize(&tx).unwrap(), expected);
+    }
+}
