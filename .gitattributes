@@ -10,7 +10,7 @@
 *.md text diff=markdown
 
 # Lockfiles: never merge by hand
-Cargo.lock -diff merge=binary linguist-generated
+Cargo.lock text diff merge=binary linguist-generated
 package-lock.json -diff merge=binary linguist-generated
 
 # Generated

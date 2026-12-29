@@ -37,6 +37,8 @@ tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "trace", "limit", "timeout", "request-id", "util"] }
 
 [dev-dependencies]
+# Test-only wire-format oracle for Transaction::serialize() (see onchain::tests).
+bincode = "1"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 

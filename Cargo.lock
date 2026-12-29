@@ -5693,6 +5693,7 @@ dependencies = [
  "auctioning-magicblock",
  "axum",
  "base64 0.22.1",
+ "bincode",
  "bs58",
  "chrono",
  "futures-util",

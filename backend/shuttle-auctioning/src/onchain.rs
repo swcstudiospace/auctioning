@@ -404,3 +404,21 @@ pub async fn prepare_settle_race(
         note: "Sign this transaction with Phantom to settle the race on-chain (L2 results committed). Only race authority or protocol can settle.".into(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solana_sdk::signature::{Keypair, Signer};
+
+    /// `Transaction::serialize()` must stay byte-identical to the previous
+    /// `bincode::serialize(&tx)` output: these bytes are sent to clients
+    /// for signing, so any drift breaks wallet signing.
+    #[test]
+    fn serialize_matches_bincode_wire_format() {
+        let owner = Keypair::new().pubkey();
+        let ix = build_register_project_ix(owner, "demo", Pubkey::default()).unwrap();
+        let tx = Transaction::new_with_payer(&[ix], Some(&owner));
+
+        assert_eq!(tx.serialize(), bincode::serialize(&tx).unwrap());
+    }
+}
