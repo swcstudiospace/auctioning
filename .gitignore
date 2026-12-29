@@ -44,6 +44,3 @@ marketing/node_modules/
 # Local logs
 /logs/
 *.log
-
-# Generated review artifacts (never commit)
-/.muse-review-artifacts/
