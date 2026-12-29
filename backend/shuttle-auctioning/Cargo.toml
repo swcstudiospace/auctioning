@@ -29,16 +29,14 @@ chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.13", features = ["json"] }
 bs58 = "0.5"
 hex = "0.4"
-hmac = "0.13"
-sha2 = "0.11"
+hmac = "0.12"
+sha2 = "0.10"
 solana-sdk = "2"
 base64 = "0.22"
 tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "trace", "limit", "timeout", "request-id", "util"] }
 
 [dev-dependencies]
-# Test-only wire-format oracle for Transaction::serialize() (see onchain::tests).
-bincode = "1"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 

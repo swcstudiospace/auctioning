@@ -408,17 +408,32 @@ pub async fn prepare_settle_race(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solana_sdk::signature::{Keypair, Signer};
 
-    /// `Transaction::serialize()` must stay byte-identical to the previous
-    /// `bincode::serialize(&tx)` output: these bytes are sent to clients
-    /// for signing, so any drift breaks wallet signing.
+    /// `Transaction::serialize()` output is sent to clients for signing, so
+    /// it must stay parseable by Solana's own legacy transaction
+    /// deserializer (the wire format wallets expect): serializing and
+    /// deserializing must round-trip to the same message.
+    ///
+    /// This deliberately does not claim byte-equivalence with the former
+    /// direct `bincode::serialize(&tx)` production output: that used the
+    /// removed bincode 3 crate, whose encoding differs from the bincode 1
+    /// format solana-sdk's `Transaction::serialize`/`deserialize` use, so
+    /// a bincode 1 dev-dependency oracle could not prove it either.
     #[test]
-    fn serialize_matches_bincode_wire_format() {
-        let owner = Keypair::new().pubkey();
+    fn serialize_round_trips_through_solana_deserialize() {
+        let owner = Pubkey::new_from_array([7u8; 32]);
         let ix = build_register_project_ix(owner, "demo", Pubkey::default()).unwrap();
         let tx = Transaction::new_with_payer(&[ix], Some(&owner));
 
-        assert_eq!(tx.serialize(), bincode::serialize(&tx).unwrap());
+        let bytes = tx.serialize();
+        let deserialized = Transaction::deserialize(&bytes).unwrap();
+        assert_eq!(deserialized.signatures, tx.signatures);
+        assert_eq!(deserialized.message, tx.message);
+        assert_eq!(deserialized.message.instructions.len(), 1);
+        assert!(deserialized
+            .message
+            .instructions[0]
+            .data
+            .starts_with(&REGISTER_DISCRIMINATOR));
     }
 }
